@@ -9,7 +9,7 @@ visualization expects 'peerIP', 'victimIP', 'hostPort', 'loggedin', etc.
 
 import logging
 from typing import Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -72,13 +72,14 @@ def transform_event(event_data: Dict[str, Any]) -> Dict[str, Any]:
     if 'startTime' not in transformed or not transformed['startTime']:
         if 'timestamp' in transformed and isinstance(transformed['timestamp'], (int, float)):
             # Convert Unix timestamp to ISO 8601
-            transformed['startTime'] = datetime.utcfromtimestamp(transformed['timestamp']).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+            transformed['startTime'] = datetime.fromtimestamp(
+                transformed['timestamp'], tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
         elif 'time' in transformed and transformed['time']:
             # Use the time field if available
             transformed['startTime'] = transformed['time']
         else:
             # Last resort: use current time
-            transformed['startTime'] = datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+            transformed['startTime'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
     return transformed
 

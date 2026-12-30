@@ -1,12 +1,23 @@
 """Base API. Import all modules Here. Attach middleware."""
 import os
+import secrets
 from flask import Flask
 from flask_socketio import SocketIO
 from flask_cors import CORS
 from seckc_mhn_api.config import SETTINGS
 
 APP = Flask(__name__)
-APP.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-me')
+# SECRET_KEY must come from the environment in any real deployment. If unset,
+# generate a strong random key so we never ship the old shared dev default
+# (which let anyone forge Flask session cookies). A per-boot random key is
+# fine here: the API is stateless apart from Socket.IO, which holds no
+# server-side session store. See SECURITY-NOTES.md.
+_secret_key = os.environ.get('SECRET_KEY')
+if not _secret_key:
+    _secret_key = secrets.token_hex(32)
+    print("WARNING: SECRET_KEY not set; generated a random key for this boot. "
+          "Set the SECRET_KEY environment variable for stable sessions.")
+APP.config['SECRET_KEY'] = _secret_key
 
 CORS(APP, origins="*", allow_headers=["Content-Type", "Authorization", "Cookie"])
 SOCKET_IO_APP = SocketIO(APP, cors_allowed_origins="*", async_mode='gevent', logger=True, engineio_logger=True)
