@@ -1,16 +1,14 @@
-#!/usr/bin/env python3
-"""Test timestamp fallback for events without explicit timestamps."""
+"""Timestamp fallback test: events without an explicit time/startTime field.
 
-import sys
+hpfeed_relay.py stamps a Unix `timestamp` on every message; transform_event()
+must derive an ISO 8601 `startTime` from it (or from now, as a last resort)
+so the boardroom timeline never shows events without a time.
+"""
 import time
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent))
 
 from seckc_mhn_api.feeds.transformers import transform_event
 
-# Test event similar to MySQL connection (no time field)
-mysql_event = {
+MYSQL_EVENT = {
     "event_type": "Dionaea connection event",
     "connection_type": "accept",
     "connection_transport": "tcp",
@@ -22,37 +20,37 @@ mysql_event = {
     "local_port": 3306,
     "timestamp": time.time(),  # Unix timestamp added by hpfeed_relay.py
     "identifier": "test-sensor",
-    "channel": "dionaea.connections"
+    "channel": "dionaea.connections",
 }
 
-print("="*80)
-print("TIMESTAMP FALLBACK TEST")
-print("="*80)
-print("\nTest: MySQL connection event (no 'time' field)")
-print(f"Input event has 'time' field: {'time' in mysql_event}")
-print(f"Input event has 'startTime' field: {'startTime' in mysql_event}")
-print(f"Input event has 'timestamp' field (Unix): {'timestamp' in mysql_event}")
 
-if 'timestamp' in mysql_event:
-    print(f"  timestamp value: {mysql_event['timestamp']}")
+def test_unix_timestamp_becomes_iso_start_time():
+    event = dict(MYSQL_EVENT)
+    unix_ts = event["timestamp"]
 
-transformed = transform_event(mysql_event.copy())
+    transformed = transform_event(event)
 
-print(f"\nAfter transformation:")
-print(f"Output has 'startTime' field: {'startTime' in transformed}")
+    assert "startTime" in transformed and transformed["startTime"], \
+        "no startTime created from Unix timestamp"
+    assert "T" in transformed["startTime"] and transformed["startTime"].endswith("Z"), \
+        f"startTime {transformed['startTime']!r} is not ISO 8601"
+    # The converted time must match the original Unix timestamp (to the second).
+    assert transformed["startTime"].startswith(
+        time.strftime("%Y-%m-%dT%H:%M", time.gmtime(unix_ts))
+    )
 
-if 'startTime' in transformed:
-    print(f"  startTime value: {transformed['startTime']}")
 
-    # Verify it's ISO 8601 format
-    if 'T' in transformed['startTime'] and transformed['startTime'].endswith('Z'):
-        print(f"  ✅ PASS: startTime is in ISO 8601 format")
-        print(f"\nVisualization will display:")
-        print(f"  {transformed.get('connectionType', 'N/A')}    {transformed.get('peerIP', 'N/A')}    {transformed.get('hostPort', 'N/A')}    {transformed['startTime']}")
-        sys.exit(0)
-    else:
-        print(f"  ❌ FAIL: startTime is NOT in ISO 8601 format")
-        sys.exit(1)
-else:
-    print(f"  ❌ FAIL: No startTime field created")
-    sys.exit(1)
+def test_no_timestamp_anywhere_falls_back_to_now():
+    event = {k: v for k, v in MYSQL_EVENT.items() if k != "timestamp"}
+    event.pop("time", None)
+
+    before = time.time()
+    transformed = transform_event(event)
+    after = time.time()
+
+    assert transformed.get("startTime"), "last-resort startTime missing"
+    assert "T" in transformed["startTime"] and transformed["startTime"].endswith("Z")
+    # Sanity: fallback time is "now", i.e. after we started the call.
+    from datetime import datetime, timezone
+    parsed = datetime.strptime(transformed["startTime"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+    assert before - 1 <= parsed.timestamp() <= after + 1

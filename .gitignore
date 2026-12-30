@@ -57,7 +57,8 @@ target/
 # Virtual environment
 venv
 
-# Test artifacts
-hpfeeds-out.json
-unsupported.json
+# Test artifacts (tracked fixtures live in tests/fixtures/)
+/hpfeeds-out.json
+/unsupported.json
+.pytest_cache/
 .claude/

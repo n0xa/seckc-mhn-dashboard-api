@@ -1,15 +1,14 @@
-#!/usr/bin/env python3
-"""Test timestamp normalization across all event types."""
+"""Timestamp normalization tests.
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent))
+Verifies transform_event() normalizes every timestamp shape seen across the
+stack (Dionaea "GMT +0000", Cowrie ISO-8601, Unix epoch) into ISO 8601
+(YYYY-MM-DDTHH:MM:SS.ffffffZ) so the boardroom timeline stays consistent.
+"""
+import pytest
 
 from seckc_mhn_api.feeds.transformers import transform_event
 
-# Test data with different timestamp formats
-test_events = [
+TEST_EVENTS = [
     {
         "name": "Dionaea FTP login",
         "event": {
@@ -20,8 +19,8 @@ test_events = [
             "daddr": "172.18.0.2",
             "dport": "21",
             "username": "anonymous",
-            "password": "test"
-        }
+            "password": "test",
+        },
     },
     {
         "name": "Dionaea MSSQL login",
@@ -33,8 +32,8 @@ test_events = [
             "daddr": "172.18.0.2",
             "dport": "1433",
             "username": "sa",
-            "password": "password"
-        }
+            "password": "password",
+        },
     },
     {
         "name": "Dionaea download",
@@ -45,8 +44,8 @@ test_events = [
             "sport": "64478",
             "daddr": "172.18.0.2",
             "dport": "445",
-            "md5": "996c2b2ca30180129c69352a3a3515e4"
-        }
+            "md5": "996c2b2ca30180129c69352a3a3515e4",
+        },
     },
     {
         "name": "Cowrie session (already ISO 8601)",
@@ -54,49 +53,37 @@ test_events = [
             "event_type": "Cowrie session",
             "startTime": "2025-10-19T17:27:14.653401Z",
             "peerIP": "14.63.196.175",
-            "hostPort": 22
-        }
-    }
+            "hostPort": 22,
+        },
+    },
 ]
 
-print("="*80)
-print("TIMESTAMP NORMALIZATION TEST")
-print("="*80)
 
-all_passed = True
+@pytest.mark.parametrize("case", TEST_EVENTS, ids=[c["name"] for c in TEST_EVENTS])
+def test_timestamps_normalized_to_iso8601(case):
+    transformed = transform_event(case["event"].copy())
 
-for test in test_events:
-    print(f"\n--- {test['name']} ---")
-    original_time = test['event'].get('time') or test['event'].get('startTime', 'N/A')
-    print(f"Input timestamp:  {original_time}")
+    output_times = {f: transformed[f] for f in ("time", "startTime", "timestamp")
+                    if f in transformed}
+    assert output_times, f"{case['name']}: no timestamp fields in output"
 
-    transformed = transform_event(test['event'].copy())
+    for field, value in output_times.items():
+        assert isinstance(value, str), f"{case['name']}.{field}: not a string"
+        assert "T" in value and value.endswith("Z"), (
+            f"{case['name']}.{field}: {value!r} is not ISO 8601"
+        )
 
-    # Check all possible timestamp fields
-    output_times = {}
-    for field in ['time', 'startTime', 'timestamp']:
-        if field in transformed:
-            output_times[field] = transformed[field]
 
-    if output_times:
-        for field, value in output_times.items():
-            print(f"Output {field}:    {value}")
+def test_dionaea_time_converted_correctly():
+    event = dict(TEST_EVENTS[0]["event"])
+    transformed = transform_event(event)
 
-            # Check if it's ISO 8601 format (has 'T' and ends with 'Z')
-            if 'T' in value and value.endswith('Z'):
-                print(f"  ✅ PASS: ISO 8601 format")
-            else:
-                print(f"  ❌ FAIL: Not ISO 8601 format")
-                all_passed = False
-    else:
-        print("  ℹ️  No timestamp fields in output")
+    assert transformed["time"] == "2025-10-19T06:31:07.300342Z"
+    assert transformed["startTime"] == "2025-10-19T06:31:07.300342Z"
 
-print("\n" + "="*80)
-if all_passed:
-    print("✅ ALL TIMESTAMP TESTS PASSED")
-    print("\nAll timestamps are now in ISO 8601 format (YYYY-MM-DDTHH:MM:SS.ffffffZ)")
-    print("This ensures consistency across Cowrie, Dionaea, and all future honeypots!")
-else:
-    print("❌ SOME TESTS FAILED")
 
-sys.exit(0 if all_passed else 1)
+def test_iso_input_passes_through_unchanged():
+    event = dict(TEST_EVENTS[3]["event"])
+    transformed = transform_event(event)
+
+    assert transformed["startTime"] == "2025-10-19T17:27:14.653401Z"

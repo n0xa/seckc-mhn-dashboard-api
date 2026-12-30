@@ -1,62 +1,60 @@
-#!/usr/bin/env python3
-"""Test transformations on actual HPFeeds data."""
+"""Transform tests against real HPFeeds broker output (hpfeeds-out.json).
 
-import json
-import sys
+Covers the event types that originally broke the boardroom visualization:
+'SMB DCERPC bind event' and 'Download offer event' (saddr/daddr format with
+no event-specific transformer).
+"""
+import pytest
+
 from seckc_mhn_api.feeds.transformers import transform_event
 
-def main():
-    """Test transformation on actual HPFeeds data."""
 
-    # Load the HPFeeds data
-    with open('hpfeeds-out.json', 'r') as f:
-        lines = f.readlines()
+@pytest.fixture(scope="module")
+def hpfeeds_events(load_jsonl):
+    return load_jsonl("hpfeeds-out.json")
 
-    print(f"Loaded {len(lines)} events from hpfeeds-out.json\n")
 
-    # Find problem event types
-    problem_events = []
-    for i, line in enumerate(lines):
-        event = json.loads(line)
-        event_type = event.get('event_type', '')
+def test_fixture_loads(hpfeeds_events):
+    assert len(hpfeeds_events) > 0
 
-        if event_type in ['SMB DCERPC bind event', 'Download offer event']:
-            problem_events.append((i+1, event))
 
-    print(f"Found {len(problem_events)} problematic event types")
-    print("=" * 80)
+@pytest.mark.parametrize("event_type", ["SMB DCERPC bind event", "Download offer event"])
+def test_problem_event_types_get_required_fields(hpfeeds_events, event_type):
+    samples = [e for e in hpfeeds_events if e.get("event_type") == event_type]
+    assert samples, f"fixture contains no {event_type} events"
 
-    # Test each problem event
-    for line_num, event in problem_events[:3]:  # Test first 3
-        event_type = event.get('event_type', 'unknown')
-        print(f"\nLine {line_num}: {event_type}")
-        print(f"  Before: saddr={event.get('saddr')}, daddr={event.get('daddr')}")
-        print(f"          sport={event.get('sport')}, dport={event.get('dport')}")
-        print(f"          peerIP={event.get('peerIP', 'MISSING')}, hostPort={event.get('hostPort', 'MISSING')}")
+    for event in samples:
+        transformed = transform_event(event.copy())
+        assert transformed.get("peerIP"), f"{event_type}: missing peerIP"
+        assert transformed.get("hostPort"), f"{event_type}: missing hostPort"
+        assert transformed.get("startTime"), f"{event_type}: missing startTime"
 
-        # Transform
-        transformed = transform_event(event)
 
-        print(f"  After:  peerIP={transformed.get('peerIP', 'MISSING')}")
-        print(f"          victimIP={transformed.get('victimIP', 'MISSING')}")
-        print(f"          hostPort={transformed.get('hostPort', 'MISSING')}")
-        print(f"          protocol={transformed.get('protocol', 'MISSING')}")
-        print(f"          startTime={transformed.get('startTime', 'MISSING')}")
+def test_all_hpfeeds_events_transform(hpfeeds_events):
+    errors = []
+    for i, event in enumerate(hpfeeds_events):
+        try:
+            transform_event(event.copy())
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"event #{i + 1}: {e}")
+    assert not errors, "Transformation errors:\n" + "\n".join(errors)
 
-        # Check if transformation was successful
-        has_peer_ip = 'peerIP' in transformed and transformed['peerIP']
-        has_host_port = 'hostPort' in transformed and transformed['hostPort']
-        has_start_time = 'startTime' in transformed and transformed['startTime']
 
-        if has_peer_ip and has_host_port and has_start_time:
-            print("  ✅ PASS: Event now has required fields")
-        else:
-            print("  ❌ FAIL: Event still missing required fields")
-            return 1
+def test_smb_bind_infers_protocol(hpfeeds_events):
+    sample = next(e for e in hpfeeds_events
+                  if e.get("event_type") == "SMB DCERPC bind event")
+    transformed = transform_event(sample.copy())
 
-    print("\n" + "=" * 80)
-    print("✅ All problematic events now transform correctly!")
-    return 0
+    assert transformed["peerIP"] == sample["saddr"]
+    assert transformed["victimIP"] == sample["daddr"]
+    assert transformed["hostPort"] == int(sample["dport"])
+    assert transformed["protocol"] == "smb"
+    assert transformed["connectionType"] == "Protocol negotiation"
 
-if __name__ == '__main__':
-    sys.exit(main())
+
+def test_download_offer_connection_type(hpfeeds_events):
+    sample = next(e for e in hpfeeds_events
+                  if e.get("event_type") == "Download offer event")
+    transformed = transform_event(sample.copy())
+
+    assert transformed["connectionType"] == "Download offer"

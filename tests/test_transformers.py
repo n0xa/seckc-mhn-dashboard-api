@@ -1,142 +1,88 @@
-#!/usr/bin/env python3
-"""
-Test script for dionaea event transformers.
+"""Tests for dionaea event transformers against the unsupported.json fixture.
 
-This script loads sample events from unsupported.json and tests the
-transformation logic to ensure all dionaea events will be properly
-formatted for the seckc-encom-boardroom visualization.
+Loads real captured events (JSONL) and verifies that every event type used by
+the CHN honeypot stack transforms into the format expected by the
+seckc-encom-boardroom visualization.
 """
-
 import json
-import sys
-from pathlib import Path
 
-# Add the seckc_mhn_api directory to Python path
-sys.path.insert(0, str(Path(__file__).parent))
+import pytest
 
 from seckc_mhn_api.feeds.transformers import transform_event
 
 
-def test_transformations():
-    """Test transformation of all events in unsupported.json"""
+@pytest.fixture(scope="module")
+def unsupported_events(load_jsonl):
+    return load_jsonl("unsupported.json")
 
-    # Load unsupported events
-    unsupported_file = Path(__file__).parent / "unsupported.json"
 
-    if not unsupported_file.exists():
-        print(f"Error: {unsupported_file} not found")
-        return False
+def test_fixture_loads(unsupported_events):
+    assert len(unsupported_events) > 0
 
-    print(f"Loading events from {unsupported_file}")
 
-    # Read events line by line (JSONL format)
-    events = []
-    with open(unsupported_file, 'r') as f:
-        for line in f:
-            if line.strip():
-                events.append(json.loads(line))
-
-    print(f"Loaded {len(events)} events")
-
-    # Count event types
-    event_types = {}
-    for event in events:
-        event_type = event.get('event_type', 'no_event_type')
-        event_types[event_type] = event_types.get(event_type, 0) + 1
-
-    print("\nEvent type distribution:")
-    for event_type, count in sorted(event_types.items(), key=lambda x: x[1], reverse=True):
-        print(f"  {event_type}: {count}")
-
-    # Test transformations
-    print("\n" + "="*80)
-    print("TESTING TRANSFORMATIONS")
-    print("="*80)
-
-    success_count = 0
-    failure_count = 0
-
-    # Test one of each type
-    tested_types = set()
-
-    for i, event in enumerate(events):
-        event_type = event.get('event_type', 'no_event_type')
-
-        # Test one sample of each type
-        if event_type in tested_types:
-            continue
-
-        tested_types.add(event_type)
-
-        print(f"\n--- Testing {event_type} (event #{i+1}) ---")
-        print(f"Input: {json.dumps(event, indent=2)[:200]}...")
-
+def test_all_events_transform_without_error(unsupported_events):
+    """Batch-transform every captured event; none may raise."""
+    errors = []
+    for i, event in enumerate(unsupported_events):
         try:
-            transformed = transform_event(event.copy())
-
-            # Check if visualization-required fields are present
-            has_ip = 'peerIP' in transformed or 'attackerIP' in transformed or 'remote_host' in transformed
-            has_port = 'hostPort' in transformed or 'victimPort' in transformed
-            has_activity = 'loggedin' in transformed or 'connectionType' in transformed
-
-            print(f"\nTransformed successfully:")
-            print(f"  ✓ Has IP field: {has_ip}")
-            print(f"    - peerIP: {transformed.get('peerIP', 'N/A')}")
-            print(f"    - victimIP: {transformed.get('victimIP', 'N/A')}")
-            print(f"  ✓ Has port field: {has_port}")
-            print(f"    - hostPort: {transformed.get('hostPort', 'N/A')}")
-            print(f"  ✓ Has activity field: {has_activity}")
-            print(f"    - connectionType: {transformed.get('connectionType', 'N/A')}")
-            print(f"    - loggedin: {transformed.get('loggedin', 'N/A')}")
-
-            if has_ip and (has_port or has_activity):
-                success_count += 1
-                print("  ✅ PASS: Event has minimum required fields for visualization")
-            else:
-                failure_count += 1
-                print("  ⚠️  WARNING: Event may not display properly in visualization")
-
-        except Exception as e:
-            failure_count += 1
-            print(f"  ❌ FAIL: Transformation error: {e}")
-            import traceback
-            traceback.print_exc()
-
-    # Test all events for basic transformation (no errors)
-    print("\n" + "="*80)
-    print("BATCH TRANSFORMATION TEST (all events)")
-    print("="*80)
-
-    error_count = 0
-    for i, event in enumerate(events):
-        try:
-            transformed = transform_event(event.copy())
-        except Exception as e:
-            error_count += 1
-            print(f"Error transforming event #{i+1}: {e}")
-
-    print(f"\nBatch test results:")
-    print(f"  Total events: {len(events)}")
-    print(f"  Successful transformations: {len(events) - error_count}")
-    print(f"  Errors: {error_count}")
-
-    # Summary
-    print("\n" + "="*80)
-    print("SUMMARY")
-    print("="*80)
-    print(f"Event types tested: {len(tested_types)}")
-    print(f"Successful tests: {success_count}")
-    print(f"Failed tests: {failure_count}")
-    print(f"Batch transformation errors: {error_count}")
-
-    if failure_count == 0 and error_count == 0:
-        print("\n✅ ALL TESTS PASSED!")
-        return True
-    else:
-        print("\n⚠️  SOME TESTS FAILED")
-        return False
+            transform_event(event.copy())
+        except Exception as e:  # noqa: BLE001 - we want to report, not propagate
+            errors.append(f"event #{i + 1} ({event.get('event_type', '?')}): {e}")
+    assert not errors, "Transformation errors:\n" + "\n".join(errors)
 
 
-if __name__ == "__main__":
-    success = test_transformations()
-    sys.exit(0 if success else 1)
+@pytest.mark.parametrize("event_type", [
+    "Dionaea connection event",
+    "FTP login event",
+    "MSSQL login event",
+    "Download with file hash",
+])
+def test_event_type_has_visualization_fields(unsupported_events, event_type):
+    """One sample of each event type must carry the fields the board draws."""
+    sample = next(e for e in unsupported_events if e.get("event_type") == event_type)
+    transformed = transform_event(sample.copy())
+
+    has_ip = any(k in transformed for k in ("peerIP", "attackerIP", "remote_host"))
+    has_port = "hostPort" in transformed or "victimPort" in transformed
+    has_activity = "loggedin" in transformed or "connectionType" in transformed
+
+    assert has_ip, f"{event_type}: missing IP field"
+    assert has_port, f"{event_type}: missing port field"
+    assert has_activity, f"{event_type}: missing activity field"
+
+
+def test_dionaea_connection_maps_fields(unsupported_events):
+    sample = next(e for e in unsupported_events
+                  if e.get("event_type") == "Dionaea connection event")
+    transformed = transform_event(sample.copy())
+
+    assert transformed["peerIP"] == sample["remote_host"]
+    assert transformed["victimIP"] == sample["local_host"]
+    assert isinstance(transformed["hostPort"], int)
+    assert transformed["connectionType"] == sample.get("connection_type")
+
+
+def test_ftp_login_records_credentials(unsupported_events):
+    sample = next(e for e in unsupported_events
+                  if e.get("event_type") == "FTP login event")
+    transformed = transform_event(sample.copy())
+
+    assert transformed["loggedin"] == [sample["username"], sample["password"]]
+    assert transformed["protocol"] == "ftp"
+    assert transformed["connectionType"] == "FTP login"
+
+
+def test_download_records_md5(unsupported_events):
+    sample = next(e for e in unsupported_events
+                  if e.get("event_type") == "Download with file hash")
+    transformed = transform_event(sample.copy())
+
+    assert transformed["loggedin"][1] == sample["md5"]
+    assert transformed["connectionType"] == "Malware download"
+
+
+def test_transform_does_not_mutate_input(unsupported_events):
+    sample = unsupported_events[0]
+    before = json.dumps(sample, sort_keys=True)
+    transform_event(sample)
+    assert json.dumps(sample, sort_keys=True) == before
