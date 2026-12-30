@@ -353,20 +353,27 @@ pip install -r requirements.txt
 # Development
 python run.py
 
-# Production with Gunicorn
-gunicorn --worker-class eventlet -w 1 --bind 0.0.0.0:5000 run:APP
+# Production (Socket.IO runs with async_mode=gevent; the OpenBSD/bare-metal
+# deployment uses uwsgi --ini uwsgi.ini, see openbsd/README.md)
+uwsgi --ini uwsgi.ini
 ```
 
 ### Docker Deployment
 ```dockerfile
-FROM python:3.11-slim
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-COPY . .
+FROM alpine:3.22
+RUN apk --no-cache add python3 python3-dev py3-pip gcc musl-dev git linux-headers
+RUN python3 -m venv /app
+ENV PATH="/app/bin:$PATH"
+WORKDIR /opt/seckc-mhn-dashboard-api
+COPY requirements.txt /opt/seckc-mhn-dashboard-api/
+RUN pip install --upgrade pip setuptools wheel \
+  && pip install -r requirements.txt
+COPY . /opt/seckc-mhn-dashboard-api/
 EXPOSE 5000
 CMD ["python", "run.py"]
 ```
+(The canonical Dockerfile lives in the repo root; CI publishes
+`ax0n/seckc-mhn-dashboard-api` on `v*` tags.)
 
 ### Compatibility
 - Maintains backward compatibility with existing dashboard implementations
